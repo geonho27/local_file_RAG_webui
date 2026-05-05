@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>M4 Local RAG Chat</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="M4 Local RAG 메뉴">
+        <label class="sidebar-search">
+          <span aria-hidden="true"></span>
+          <input id="sidebar-search-input" type="search" placeholder="검색" aria-label="대화 검색" />
+        </label>
+
+        <button class="new-chat-button" id="sidebar-new-chat" type="button">
+          <span aria-hidden="true">+</span>
+          <strong>새 채팅</strong>
+        </button>
+
+        <nav class="sidebar-nav" aria-label="주요 메뉴">
+          <button class="nav-item is-active" type="button" data-section="ask">
+            <span class="nav-icon nav-ask" aria-hidden="true"></span>
+            <span>Ask</span>
+          </button>
+          <button class="nav-item" type="button" data-section="sources">
+            <span class="nav-icon nav-sources" aria-hidden="true"></span>
+            <span>Sources</span>
+            <em>3</em>
+          </button>
+          <button class="nav-item" type="button" data-section="sync">
+            <span class="nav-icon nav-sync" aria-hidden="true"></span>
+            <span>Sync</span>
+            <em>ready</em>
+          </button>
+          <button class="nav-item" type="button" data-section="settings">
+            <span class="nav-icon nav-settings" aria-hidden="true"></span>
+            <span>Settings</span>
+          </button>
+        </nav>
+
+        <section class="history-section" aria-labelledby="history-heading">
+          <h2 id="history-heading">Recent</h2>
+          <div class="session-list" id="session-list"></div>
+        </section>
+      </aside>
+
+      <div class="chat-app">
+        <header class="topbar">
+          <button class="brand-button" type="button" aria-label="M4 Local RAG 홈">
+            <span class="brand-mark">M4</span>
+            <span class="brand-text">Local RAG</span>
+          </button>
+        </header>
+
+        <main class="content-root">
+          <section class="view-panel ask-view is-active" id="ask-view" data-view="ask">
+            <div class="thread" id="thread" aria-live="polite">
+              <section class="empty-state" id="empty-state">
+                <p class="eyebrow" id="empty-eyebrow">M4 Local RAG</p>
+                <h1 id="empty-title">무엇을 찾아볼까요?</h1>
+                <p id="empty-description">질문을 입력하면 대화가 이 영역에 순서대로 쌓입니다.</p>
+              </section>
+            </div>
+          </section>
+
+          <section class="view-panel sources-view" id="sources-view" data-view="sources" aria-labelledby="sources-title">
+            <div class="sources-workspace">
+              <div class="sources-main">
+                <header class="view-header">
+                  <div>
+                    <p class="eyebrow">INDEX</p>
+                    <h1 id="sources-title">Source Explorer</h1>
+                  </div>
+                  <div class="source-controls">
+                    <label>
+                      <span>TYPE</span>
+                      <select id="source-type-filter" aria-label="소스 유형 필터">
+                        <option value="all">전체</option>
+                        <option value="document">document</option>
+                        <option value="code">code</option>
+                      </select>
+                    </label>
+                    <input id="source-search" type="search" placeholder="파일명 검색" aria-label="파일명 검색" />
+                  </div>
+                </header>
+
+                <div class="source-table-shell">
+                  <table class="source-table">
+                    <thead>
+                      <tr>
+                        <th>파일</th>
+                        <th>유형</th>
+                        <th>청크</th>
+                        <th>상태</th>
+                        <th>수정일</th>
+                      </tr>
+                    </thead>
+                    <tbody id="source-table-body"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <aside class="source-inspector" id="source-inspector" aria-label="선택된 소스 상세"></aside>
+            </div>
+          </section>
+
+          <section class="view-panel sync-view" id="sync-view" data-view="sync" aria-labelledby="sync-title">
+            <div class="utility-page">
+              <p class="eyebrow">SYNC</p>
+              <h1 id="sync-title">Index Sync</h1>
+              <div class="sync-grid">
+                <article>
+                  <span class="status-pill indexed">ready</span>
+                  <h2>Raw docs</h2>
+                  <p>/data/raw_docs 폴더의 문서 변경분을 감지합니다.</p>
+                </article>
+                <article>
+                  <span class="status-pill indexed">connected</span>
+                  <h2>Qdrant</h2>
+                  <p>컬렉션 m4_local_rag 기준으로 벡터 인덱스를 갱신합니다.</p>
+                </article>
+                <article>
+                  <span class="status-pill failed">mock</span>
+                  <h2>Scheduler</h2>
+                  <p>현재는 UI preview 상태이며 실제 동기화 연결 전입니다.</p>
+                </article>
+              </div>
+            </div>
+          </section>
+
+          <section class="view-panel settings-view" id="settings-view" data-view="settings" aria-labelledby="settings-title">
+            <div class="settings-page">
+              <header class="view-header">
+                <div>
+                  <p class="eyebrow">LOCAL LLM</p>
+                  <h1 id="settings-title">Settings</h1>
+                </div>
+                <span class="status-pill indexed">local first</span>
+              </header>
+
+              <div class="settings-grid">
+                <section class="settings-card">
+                  <h2>Chat Model</h2>
+                  <label>
+                    <span>Provider</span>
+                    <select id="llm-provider">
+                      <option>Ollama</option>
+                      <option>LM Studio</option>
+                      <option>OpenAI-compatible local server</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Endpoint</span>
+                    <input id="llm-endpoint" type="url" value="http://localhost:11434" />
+                  </label>
+                  <label>
+                    <span>Model</span>
+                    <input id="llm-model" type="text" value="llama3.1:8b" />
+                  </label>
+                </section>
+
+                <section class="settings-card">
+                  <h2>Embedding & Retrieval</h2>
+                  <label>
+                    <span>Embedding model</span>
+                    <input id="embedding-model" type="text" value="nomic-embed-text" />
+                  </label>
+                  <label>
+                    <span>Vector store</span>
+                    <input id="vector-store" type="text" value="Qdrant / m4_local_rag" />
+                  </label>
+                  <label>
+                    <span>Default top_k</span>
+                    <input id="default-top-k" type="number" min="1" max="20" value="5" />
+                  </label>
+                </section>
+
+                <section class="settings-card">
+                  <h2>Generation</h2>
+                  <label>
+                    <span>Temperature</span>
+                    <input id="llm-temperature" type="number" min="0" max="2" step="0.1" value="0.2" />
+                  </label>
+                  <label>
+                    <span>Context window</span>
+                    <input id="context-window" type="number" min="1024" step="1024" value="8192" />
+                  </label>
+                  <button class="primary-action" type="button" id="save-settings">설정 저장</button>
+                </section>
+              </div>
+            </div>
+          </section>
+        </main>
+
+        <form class="composer-wrap" id="composer-form">
+          <div class="composer">
+            <textarea
+              id="query-input"
+              rows="1"
+              placeholder="무엇이든 부탁하세요"
+              aria-label="질문 입력"
+            ></textarea>
+
+            <div class="composer-toolbar">
+              <div class="composer-left">
+                <button class="icon-button" type="button" id="composer-add" aria-label="추가 기능">+</button>
+                <select id="mode-select" aria-label="응답 모드">
+                  <option value="answer">Answer</option>
+                  <option value="search">Search</option>
+                </select>
+                <select class="rag-control" id="source-filter" aria-label="소스 필터">
+                  <option value="all">전체</option>
+                  <option value="document">문서</option>
+                  <option value="code">코드</option>
+                </select>
+                <label class="topk-control rag-control">
+                  <span>top_k</span>
+                  <input id="top-k" type="number" min="1" max="20" value="5" />
+                </label>
+              </div>
+
+              <button class="send-button" id="send-button" type="submit" aria-label="질문 보내기">↑</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

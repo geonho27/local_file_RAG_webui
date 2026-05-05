@@ -1,0 +1,13 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: m4-qdrant
+    restart: always
+    ports:
+      - "127.0.0.1:6333:6333"      # API 포트 (로컬만 노출)
+      - "127.0.0.1:6334:6334"      # gRPC 포트 (로컬만 노출)
+    volumes:
+      # 내 맥의 data 폴더와 도커 내부의 storage 폴더를 연결 (데이터 보존)
+      - ../data/qdrant_storage:/qdrant/storage:z
+    environment:
+      - QDRANT__SERVICE__ENABLE_COLLECT_TELEMETRY=false
