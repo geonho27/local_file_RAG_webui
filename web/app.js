@@ -97,11 +97,12 @@ let selectedSourceId = "file-002";
 let sessions = [];
 let activeSessionId = "";
 let isComposingQuery = false;
+let pendingRequest = false;
 const settingsStorageKey = "m4-local-rag-settings";
 const chatSessionsStorageKey = "m4-local-rag-chat-sessions";
 const activeSessionStorageKey = "m4-local-rag-active-session";
 const emptyStateCopy = {
-  answer: {
+  ask: {
     eyebrow: "Local LLM",
     title: "무엇을 도와드릴까요?",
     description: "문서 검색 없이 로컬 LLM이 일반 답변으로 대화를 이어갑니다.",
@@ -131,21 +132,25 @@ function autoResizeInput() {
   input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
 }
 
+function currentMode() {
+  return $("#mode-select").value === "search" ? "search" : "ask";
+}
+
 function updateEmptyStateCopy() {
-  const mode = $("#mode-select").value;
-  const copy = emptyStateCopy[mode] || emptyStateCopy.answer;
+  const mode = currentMode();
+  const copy = emptyStateCopy[mode] || emptyStateCopy.ask;
   $("#empty-eyebrow").textContent = copy.eyebrow;
   $("#empty-title").textContent = copy.title;
   $("#empty-description").textContent = copy.description;
 }
 
 function updateComposerState() {
-  const mode = $("#mode-select").value;
+  const mode = currentMode();
   const hasQuery = $("#query-input").value.trim().length > 0;
   const composerForm = $("#composer-form");
 
   composerForm.classList.toggle("has-query", hasQuery);
-  composerForm.classList.toggle("is-answer-mode", mode === "answer");
+  composerForm.classList.toggle("is-answer-mode", mode === "ask");
   composerForm.classList.toggle("is-search-mode", mode === "search");
 }
 
@@ -158,7 +163,7 @@ function createSession() {
   return {
     id: createId("session"),
     title: "새 대화",
-    mode: "answer",
+    mode: "ask",
     createdAt: now,
     updatedAt: now,
     messages: [],
@@ -167,9 +172,11 @@ function createSession() {
 
 function normalizeSession(session) {
   const fallback = createSession();
+  const mode = session?.mode === "search" ? "search" : "ask";
   return {
     ...fallback,
     ...session,
+    mode,
     messages: Array.isArray(session?.messages) ? session.messages : [],
   };
 }
@@ -193,7 +200,7 @@ function buildSessionTitle(query) {
 
 function sessionMeta(session) {
   const questionCount = session.messages.filter((message) => message.role === "user").length;
-  const modeLabel = session.mode === "search" ? "Search" : "Answer";
+  const modeLabel = session.mode === "search" ? "Search" : "Ask";
   const countLabel = session.mode === "search" ? "검색" : "질문";
   return questionCount > 0 ? `${modeLabel} · ${questionCount}개 ${countLabel}` : "새 채팅";
 }
@@ -362,17 +369,6 @@ function filteredSources() {
     .slice(0, topK);
 }
 
-function buildLocalAnswerMessage(query) {
-  return {
-    role: "assistant",
-    title: "로컬 LLM 답변",
-    body: `${query}에 대해 로컬 모델이 일반 지식과 대화 맥락만 사용해 답변합니다. 이 모드에서는 문서 검색이나 RAG 근거를 붙이지 않습니다.`,
-    mode: "answer",
-    latency: mockHealth.latency,
-    sources: [],
-  };
-}
-
 function buildRagSearchMessage(query) {
   const sources = filteredSources();
   const topSource = sources[0] || mockResults[0];
@@ -388,14 +384,111 @@ function buildRagSearchMessage(query) {
   };
 }
 
-function buildAssistantMessage(query) {
-  const mode = $("#mode-select").value;
+function formatLatency(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || numeric < 0) return "-";
+  if (numeric >= 1000) return `${(numeric / 1000).toFixed(1)}s`;
+  return `${Math.round(numeric)}ms`;
+}
 
+function buildRequestHistory(messages) {
+  return messages
+    .slice(-12)
+    .map((message) => ({
+      role: message.role,
+      content: message.role === "user" ? message.text : message.body,
+    }))
+    .filter((message) => message.role && message.content);
+}
+
+async function postJson(url, payload) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  let data = {};
+  try {
+    data = await response.json();
+  } catch {
+    data = {};
+  }
+
+  if (!response.ok) {
+    const message = data.message || data.error || `HTTP ${response.status}`;
+    throw new Error(message);
+  }
+
+  return data;
+}
+
+async function buildLocalAskMessage(query, history) {
+  const data = await postJson("/api/ask", {
+    message: query,
+    history,
+  });
+
+  return {
+    role: "assistant",
+    title: "로컬 LLM 답변",
+    body: data.answer || "",
+    mode: "ask",
+    latency: formatLatency(data.latency_ms),
+    sources: [],
+  };
+}
+
+function buildErrorMessage(error, mode) {
+  return {
+    role: "assistant",
+    title: mode === "search" ? "검색 연결 오류" : "Ask 연결 오류",
+    body: error?.message || "요청 처리 중 오류가 발생했습니다.",
+    mode,
+    latency: "-",
+    sources: [],
+  };
+}
+
+async function buildAssistantMessage(query, history, mode) {
   if (mode === "search") {
     return buildRagSearchMessage(query);
   }
 
-  return buildLocalAnswerMessage(query);
+  return buildLocalAskMessage(query, history);
+}
+
+function buildPendingMessage(mode) {
+  return {
+    role: "assistant",
+    title: mode === "search" ? "검색 중" : "로컬 LLM 응답 생성 중",
+    body: mode === "search" ? "인덱스에서 결과를 가져오고 있습니다." : "Ollama 로컬 모델에서 답변을 생성하고 있습니다.",
+    mode,
+    latency: "...",
+    sources: [],
+  };
+}
+
+function setComposerBusy(value) {
+  pendingRequest = value;
+  $("#query-input").disabled = value;
+  $("#send-button").disabled = value;
+}
+
+function renderLatency(latency) {
+  if (latency !== "...") {
+    return `<span>${escapeHtml(String(latency ?? "-"))}</span>`;
+  }
+
+  return `
+    <span class="latency-wave" aria-label="응답 생성 중">
+      <span aria-hidden="true">.</span>
+      <span aria-hidden="true">.</span>
+      <span aria-hidden="true">.</span>
+    </span>
+  `;
 }
 
 function renderMessages() {
@@ -442,7 +535,7 @@ function renderMessages() {
         <article class="message assistant">
           <div class="message-meta">
             <span>${escapeHtml(message.mode)}</span>
-            <span>${escapeHtml(message.latency)}</span>
+            ${renderLatency(message.latency)}
           </div>
           <div class="bubble">
             <h2 class="answer-title">${escapeHtml(message.title)}</h2>
@@ -459,16 +552,19 @@ function renderMessages() {
   requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }));
 }
 
-function submitQuery() {
+async function submitQuery() {
   const input = $("#query-input");
   const query = input.value.trim();
-  if (!query) return;
+  if (!query || pendingRequest) return;
 
   const session = getActiveSession();
+  const mode = currentMode();
+  const history = buildRequestHistory(session.messages);
 
   session.messages.push({ role: "user", text: query });
-  session.messages.push(buildAssistantMessage(query));
-  session.mode = $("#mode-select").value;
+  const pendingIndex = session.messages.length;
+  session.messages.push(buildPendingMessage(mode));
+  session.mode = mode;
   session.updatedAt = new Date().toISOString();
 
   if (session.title === "새 대화") {
@@ -481,6 +577,19 @@ function submitQuery() {
   saveSessions();
   renderMessages();
   renderSessionHistory();
+
+  setComposerBusy(true);
+  try {
+    session.messages[pendingIndex] = await buildAssistantMessage(query, history, mode);
+  } catch (error) {
+    session.messages[pendingIndex] = buildErrorMessage(error, mode);
+  } finally {
+    session.updatedAt = new Date().toISOString();
+    saveSessions();
+    renderMessages();
+    renderSessionHistory();
+    setComposerBusy(false);
+  }
 }
 
 function startNewSession() {
@@ -633,7 +742,7 @@ function setActiveView(view) {
 }
 
 function updateModeControls() {
-  const isSearchMode = $("#mode-select").value === "search";
+  const isSearchMode = currentMode() === "search";
   $$(".rag-control").forEach((control) => {
     control.classList.toggle("is-hidden", !isSearchMode);
   });
@@ -642,7 +751,7 @@ function updateModeControls() {
 }
 
 function applySessionMode(session = getActiveSession()) {
-  $("#mode-select").value = session.mode || "answer";
+  $("#mode-select").value = session.mode === "search" ? "search" : "ask";
   updateModeControls();
 }
 
